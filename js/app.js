@@ -5,6 +5,7 @@ import * as habitos from './modules/habitos.js';
 import * as pendientes from './modules/pendientes.js';
 import * as diario from './modules/diario.js';
 import * as dinero from './modules/dinero.js';
+import * as alimentacion from './modules/alimentacion.js';
 
 const MODULES = [
   { id: 'habitos', name: 'Hábitos', icon: '🎯', mod: habitos },
@@ -12,7 +13,7 @@ const MODULES = [
   { id: 'calendario', name: 'Calendario', icon: '📅' },
   { id: 'diario', name: 'Diario', icon: '📔', mod: diario },
   { id: 'dinero', name: 'Dinero', icon: '💰', mod: dinero },
-  { id: 'alimentacion', name: 'Alimentación', icon: '🍽️' },
+  { id: 'alimentacion', name: 'Alimentación', icon: '🍽️', mod: alimentacion },
   { id: 'entretenimiento', name: 'Entretenimiento', icon: '🎬' },
   { id: 'fotos', name: 'Fotos', icon: '📍' },
   { id: 'telarana', name: 'Telaraña', icon: '🕸️' }
