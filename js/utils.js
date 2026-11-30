@@ -41,3 +41,43 @@ export function toast(msg, type = '') {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => (el.className = 'toast'), 3000);
 }
+
+/* ---------- Imágenes ---------- */
+/** URL de una imagen guardada en Drive (la carpeta debe estar compartida por enlace) */
+export const driveImg = (id, w = 800) => `https://drive.google.com/thumbnail?id=${encodeURIComponent(id)}&sz=w${w}`;
+
+/** Reduce una foto a máx. `max` px por lado y la convierte a JPEG. Devuelve { data (base64), mime, preview } */
+export async function compressImage(file, max = 1600, quality = 0.82) {
+  let bmp;
+  try {
+    bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  } catch {
+    throw new Error('No se pudo leer la imagen. Prueba con JPG o PNG.');
+  }
+  const scale = Math.min(1, max / Math.max(bmp.width, bmp.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(bmp.width * scale);
+  canvas.height = Math.round(bmp.height * scale);
+  canvas.getContext('2d').drawImage(bmp, 0, 0, canvas.width, canvas.height);
+  const preview = canvas.toDataURL('image/jpeg', quality);
+  return { data: preview.split(',')[1], mime: 'image/jpeg', preview };
+}
+
+/** Pide la ubicación actual y la traduce a una dirección corta con OpenStreetMap */
+export async function ubicacionActual() {
+  const pos = await new Promise((resolve, reject) =>
+    navigator.geolocation
+      ? navigator.geolocation.getCurrentPosition(resolve, () => reject(new Error('No se pudo obtener la ubicación (revisa los permisos)')), { enableHighAccuracy: true, timeout: 15000 })
+      : reject(new Error('Tu navegador no soporta ubicación')));
+  const lat = +pos.coords.latitude.toFixed(6);
+  const lng = +pos.coords.longitude.toFixed(6);
+  let lugar = `${lat}, ${lng}`;
+  try {
+    const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=16&accept-language=es`);
+    const j = await r.json();
+    const a = j.address || {};
+    lugar = [a.road || a.neighbourhood || a.suburb, a.city || a.town || a.village || a.municipality, a.state]
+      .filter(Boolean).join(', ') || j.display_name || lugar;
+  } catch { /* se queda con coordenadas */ }
+  return { lat, lng, lugar };
+}
