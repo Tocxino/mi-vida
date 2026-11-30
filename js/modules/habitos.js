@@ -12,6 +12,7 @@ const S = {
   habitos: [],
   reg: new Map(),        // 'yyyy-MM-dd|habito_id' -> valor
   first: new Map(),      // habito_id -> primera fecha con registro
+  last: new Map(),       // habito_id -> última fecha con registro
   fecha: today(),
   tab: 'hoy',
   vista: 'semana',
@@ -32,7 +33,10 @@ async function load() {
   S.habitos = data.habitos.map(normHabito);
   S.reg = new Map();
   S.first = new Map();
+  S.last = new Map();
   data.registros.forEach(r => {
+    const l = S.last.get(r.habito_id);
+    if (!l || r.fecha > l) S.last.set(r.habito_id, r.fecha);
     S.reg.set(key(r.fecha, r.habito_id), Number(r.valor) || 0);
     const f = S.first.get(r.habito_id);
     if (!f || r.fecha < f) S.first.set(r.habito_id, r.fecha);
@@ -88,7 +92,9 @@ function racha(h) {
 /** Cumplimiento promedio (0–1) de un hábito entre a y b. Los periodos en curso solo cuentan si ya se cumplieron. */
 function tasa(h, a, b) {
   const hoy = today();
-  const fin = minDate(b, hoy);
+  let fin = minDate(b, hoy);
+  // Un hábito archivado deja de contar después de su último registro
+  if (!h.activo) fin = minDate(fin, S.last.get(h.id) || '0000-00-00');
   let f = pStart(maxDate(a, inicio(h)), h.frecuencia);
   if (h.frecuencia === 'mensual') f = pStart(a, 'mensual');
   const pcts = [];
@@ -98,7 +104,7 @@ function tasa(h, a, b) {
     if (!(enCurso && !p.done) && pEnd(f, h.frecuencia) >= inicio(h)) pcts.push(p.pct);
     f = addDays(pEnd(f, h.frecuencia), 1);
   }
-  if (h.frecuencia === 'mensual' && !pcts.length && a <= hoy) return progress(h, minDate(fin, hoy)).pct;
+  if (h.activo && h.frecuencia === 'mensual' && !pcts.length && a <= hoy) return progress(h, minDate(fin, hoy)).pct;
   return pcts.length ? pcts.reduce((x, y) => x + y, 0) / pcts.length : null;
 }
 
@@ -108,6 +114,7 @@ function setValue(id, v) {
   v = Math.max(0, Number(v) || 0);
   if (v) S.reg.set(key(f, id), v); else S.reg.delete(key(f, id));
   if (v && (!S.first.get(id) || f < S.first.get(id))) S.first.set(id, f);
+  if (v && (!S.last.get(id) || f > S.last.get(id))) S.last.set(id, f);
   draw();
 
   const k = key(f, id);
@@ -232,7 +239,7 @@ function rango() {
 function drawResumen(el) {
   const { a, b, label } = rango();
   const lista = S.habitos.filter(h => h.activo || S.first.has(h.id)).sort(byOrden);
-  const filas = lista.map(h => ({ h, t: tasa(h, a, b) }));
+  const filas = lista.map(h => ({ h, t: tasa(h, a, b) })).filter(f => f.h.activo || f.t !== null);
 
   const areas = Object.keys(AREAS).map(area => {
     const ts = filas.filter(f => f.h.area === area && f.t !== null).map(f => f.t);
@@ -386,4 +393,3 @@ function rowGestion(h) {
       </div>
     </div>`;
 }
-
