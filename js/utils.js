@@ -81,3 +81,11 @@ export async function ubicacionActual() {
   } catch { /* se queda con coordenadas */ }
   return { lat, lng, lugar };
 }
+
+/* ---------- Dinero ---------- */
+const MXN = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
+const MXN0 = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN', maximumFractionDigits: 0 });
+/** Formato de pesos. `corto` quita los centavos */
+export const mxn = (n, corto = false) => (corto ? MXN0 : MXN).format(Number(n) || 0);
+export const pct = (x, dec = 1) => (x === null || x === undefined || !isFinite(x) ? '—' : `${(x * 100).toFixed(dec)}%`);
+export const diasEntre = (a, b) => Math.round((parse(b) - parse(a)) / 86400000);
