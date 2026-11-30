@@ -20,6 +20,11 @@ export async function api(action, data = {}) {
     token = await requestLogin(res.error);
     res = await post(action, data, token);
   }
+  // Si el servidor está ocupado guardando otra cosa, reintenta un par de veces
+  for (let i = 0; i < 2 && !res.ok && res.code === 'BUSY'; i++) {
+    await new Promise(r => setTimeout(r, 1500 * (i + 1)));
+    res = await post(action, data, token);
+  }
   if (!res.ok) throw new Error(res.error);
   return res.data;
 }
