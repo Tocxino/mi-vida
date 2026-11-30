@@ -205,3 +205,90 @@ a { color: inherit; text-decoration: none; }
   .toast { bottom: 90px; }
   .row-actions { flex-direction: column; }
 }
+
+/* ---------- Pendientes ---------- */
+.add-form { display: flex; flex-direction: column; gap: 10px; }
+.add-form input[name=tarea], .task.editing input {
+  width: 100%; padding: 11px 12px; border-radius: 10px; border: 1px solid var(--border);
+  background: var(--surface-2); font-size: 15px;
+}
+.add-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.add-row select {
+  padding: 9px 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2);
+}
+.add-row .btn { margin-left: auto; }
+.sem-pick { display: flex; gap: 6px; }
+.sem-pick label { cursor: pointer; padding: 4px; border-radius: 8px; border: 1px solid transparent; }
+.sem-pick input { display: none; }
+.sem-pick label:has(input:checked) { border-color: var(--border); background: var(--surface-2); }
+.sem-dot {
+  display: inline-block; width: 14px; height: 14px; border-radius: 50%; background: var(--s);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--s) 60%, transparent); vertical-align: -2px;
+}
+.sem-pick .sem-dot { width: 18px; height: 18px; display: block; }
+
+.chips { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0 14px; }
+.chip {
+  border: 1px solid var(--border); background: var(--surface); padding: 6px 12px; border-radius: 99px;
+  cursor: pointer; font-size: 13px; color: var(--muted);
+}
+.chip span { opacity: .7; margin-left: 4px; }
+.chip.active { background: var(--surface-2); color: var(--text); border-color: var(--accent); }
+.sem-count { display: flex; gap: 16px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
+.sem-count i { margin-right: 6px; }
+
+.task {
+  display: flex; align-items: center; gap: 12px; padding: 12px 14px;
+  background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--s, var(--border));
+  border-radius: var(--radius);
+}
+.task.done { opacity: .6; border-left-color: var(--ok); }
+.task.done .task-title { text-decoration: line-through; }
+.task.editing { align-items: stretch; }
+.task-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.task-title { font-weight: 500; overflow-wrap: anywhere; }
+.task .check.round { width: 30px; height: 30px; border-radius: 50%; font-size: 14px; --c: var(--ok); }
+.task .check.round:hover { color: var(--ok); }
+.sem-btn { background: none; border: 0; padding: 6px; cursor: pointer; }
+.icon-btn.small { width: 30px; height: 30px; font-size: 14px; color: var(--muted); background: transparent; }
+.icon-btn.small:hover { color: var(--text); }
+.warn { color: #ffb86b; }
+.nota { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 260px; }
+.clickable { cursor: pointer; user-select: none; }
+
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+.stats div { display: flex; flex-direction: column; gap: 2px; }
+.stats strong { font-size: 24px; }
+.stats span { font-size: 12px; color: var(--muted); }
+.cierre { margin-top: 24px; }
+
+.day-card { padding: 14px 18px; }
+.day-card .card-title { margin-bottom: 8px; }
+.hist-row { display: flex; align-items: center; gap: 10px; padding: 6px 0; font-size: 14px; }
+.hist-row.cumplido > span:first-child { color: var(--ok); }
+.hist-row.cancelado { opacity: .5; }
+.hist-row.cancelado .hist-title { text-decoration: line-through; }
+.hist-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.small { font-size: 12px; }
+
+@media (max-width: 800px) {
+  .stats { grid-template-columns: repeat(2, 1fr); }
+  .task { gap: 8px; padding: 12px 10px; }
+  .task .icon-btn.small { width: 26px; height: 26px; }
+  .sem-btn { padding: 4px; }
+  .nota { max-width: 120px; }
+}
+
+/* Fechas límite */
+.date-pick {
+  display: flex; align-items: center; gap: 6px; padding: 4px 4px 4px 10px; border-radius: 10px;
+  border: 1px solid var(--border); background: var(--surface-2); font-size: 14px; cursor: pointer;
+}
+.date-pick input { border: 0; background: transparent; padding: 5px 4px; color-scheme: dark; font-size: 14px; }
+.due { color: var(--muted); }
+.due.soon { color: #f5c542; }
+.due.late, .late-txt { color: var(--danger); }
+.due.ok { color: var(--ok); }
+.stats { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
+.form .date-pick { flex-direction: row; flex: 0 0 auto; color: var(--text); }
+.form .date-pick input { border: 0; background: transparent; padding: 5px 4px; }
