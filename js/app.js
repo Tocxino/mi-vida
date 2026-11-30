@@ -6,17 +6,23 @@ import * as pendientes from './modules/pendientes.js';
 import * as diario from './modules/diario.js';
 import * as dinero from './modules/dinero.js';
 import * as alimentacion from './modules/alimentacion.js';
+import * as entretenimiento from './modules/entretenimiento.js';
+import * as fotos from './modules/fotos.js';
+import * as telarana from './modules/telarana.js';
+import * as calendario from './modules/calendario.js';
+import * as panel from './modules/panel.js';
 
 const MODULES = [
+  { id: 'panel', name: 'Inicio', icon: '🏠', mod: panel },
   { id: 'habitos', name: 'Hábitos', icon: '🎯', mod: habitos },
   { id: 'pendientes', name: 'Pendientes', icon: '🚦', mod: pendientes },
-  { id: 'calendario', name: 'Calendario', icon: '📅' },
+  { id: 'calendario', name: 'Calendario', icon: '📅', mod: calendario },
   { id: 'diario', name: 'Diario', icon: '📔', mod: diario },
   { id: 'dinero', name: 'Dinero', icon: '💰', mod: dinero },
   { id: 'alimentacion', name: 'Alimentación', icon: '🍽️', mod: alimentacion },
-  { id: 'entretenimiento', name: 'Entretenimiento', icon: '🎬' },
-  { id: 'fotos', name: 'Fotos', icon: '📍' },
-  { id: 'telarana', name: 'Telaraña', icon: '🕸️' }
+  { id: 'entretenimiento', name: 'Entretenimiento', icon: '🎬', mod: entretenimiento },
+  { id: 'fotos', name: 'Fotos y lugares', icon: '📍', mod: fotos },
+  { id: 'telarana', name: 'Telaraña', icon: '🕸️', mod: telarana }
 ];
 
 function renderNav(active) {
@@ -39,7 +45,7 @@ function renderUser() {
 }
 
 async function route() {
-  const id = location.hash.replace(/^#\/?/, '') || 'habitos';
+  const id = location.hash.replace(/^#\/?/, '') || 'panel';
   const m = MODULES.find(x => x.id === id) || MODULES[0];
   renderNav(m.id);
   document.getElementById('title').textContent = m.name;

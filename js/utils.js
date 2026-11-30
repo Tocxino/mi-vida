@@ -63,7 +63,20 @@ export async function compressImage(file, max = 1600, quality = 0.82) {
   return { data: preview.split(',')[1], mime: 'image/jpeg', preview };
 }
 
-/** Pide la ubicación actual y la traduce a una dirección corta con OpenStreetMap */
+/** Traduce coordenadas a una dirección corta con OpenStreetMap */
+export async function direccionDe(lat, lng) {
+  try {
+    const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=16&accept-language=es`);
+    const j = await r.json();
+    const a = j.address || {};
+    return [a.road || a.neighbourhood || a.suburb, a.city || a.town || a.village || a.municipality, a.state]
+      .filter(Boolean).join(', ') || j.display_name || `${lat}, ${lng}`;
+  } catch {
+    return `${lat}, ${lng}`;
+  }
+}
+
+/** Pide la ubicación actual del dispositivo y la traduce a una dirección */
 export async function ubicacionActual() {
   const pos = await new Promise((resolve, reject) =>
     navigator.geolocation
@@ -71,15 +84,21 @@ export async function ubicacionActual() {
       : reject(new Error('Tu navegador no soporta ubicación')));
   const lat = +pos.coords.latitude.toFixed(6);
   const lng = +pos.coords.longitude.toFixed(6);
-  let lugar = `${lat}, ${lng}`;
-  try {
-    const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=16&accept-language=es`);
-    const j = await r.json();
-    const a = j.address || {};
-    lugar = [a.road || a.neighbourhood || a.suburb, a.city || a.town || a.village || a.municipality, a.state]
-      .filter(Boolean).join(', ') || j.display_name || lugar;
-  } catch { /* se queda con coordenadas */ }
-  return { lat, lng, lugar };
+  return { lat, lng, lugar: await direccionDe(lat, lng) };
+}
+
+/** Carga un script/CSS externo una sola vez */
+const cargados = {};
+export function cargarExterno(url) {
+  if (cargados[url]) return cargados[url];
+  cargados[url] = new Promise((resolve, reject) => {
+    const el = url.endsWith('.css') ? Object.assign(document.createElement('link'), { rel: 'stylesheet', href: url })
+      : Object.assign(document.createElement('script'), { src: url });
+    el.onload = resolve;
+    el.onerror = () => reject(new Error('No se pudo cargar ' + url));
+    document.head.appendChild(el);
+  });
+  return cargados[url];
 }
 
 /* ---------- Dinero ---------- */
