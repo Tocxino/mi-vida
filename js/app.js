@@ -2,10 +2,12 @@ import { CONFIG } from './config.js';
 import { getToken, getUser, requestLogin, logout } from './auth.js';
 import { esc } from './utils.js';
 import * as habitos from './modules/habitos.js';
+import * as pendientes from './modules/pendientes.js';
 
 const MODULES = [
   { id: 'habitos', name: 'Hábitos', icon: '🎯', mod: habitos },
-  { id: 'pendientes', name: 'Pendientes', icon: '🚦' },
+  { id: 'pendientes', name: 'Pendientes', icon: '🚦', mod: pendientes },
+  { id: 'calendario', name: 'Calendario', icon: '📅' },
   { id: 'diario', name: 'Diario', icon: '📔' },
   { id: 'dinero', name: 'Dinero', icon: '💰' },
   { id: 'alimentacion', name: 'Alimentación', icon: '🍽️' },
