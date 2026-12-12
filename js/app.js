@@ -11,10 +11,12 @@ import * as fotos from './modules/fotos.js';
 import * as telarana from './modules/telarana.js';
 import * as calendario from './modules/calendario.js';
 import * as panel from './modules/panel.js';
+import * as fisico from './modules/fisico.js';
 
 const MODULES = [
   { id: 'panel', name: 'Inicio', icon: '🏠', mod: panel },
   { id: 'habitos', name: 'Hábitos', icon: '🎯', mod: habitos },
+  { id: 'fisico', name: 'Físico', icon: '🏋️', mod: fisico },
   { id: 'pendientes', name: 'Pendientes', icon: '🚦', mod: pendientes },
   { id: 'calendario', name: 'Calendario', icon: '📅', mod: calendario },
   { id: 'diario', name: 'Diario', icon: '📔', mod: diario },
