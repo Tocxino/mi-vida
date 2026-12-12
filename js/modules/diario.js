@@ -25,6 +25,15 @@ const S = {
 };
 let root;
 
+// Si el peso se guarda desde Físico, recarga el diario la próxima vez (sin perder un borrador)
+document.addEventListener('mv:peso', ev => {
+  const { fecha, peso } = ev.detail || {};
+  const e = S.entries.get(fecha);
+  if (e) e.peso = peso;
+  if (S.draft && S.fecha === fecha) S.draft.peso = peso;
+  if (!S.dirty) { S.loaded = false; S.draft = null; }
+});
+
 window.addEventListener('beforeunload', e => { if (S.dirty) { e.preventDefault(); e.returnValue = ''; } });
 
 /* ---------- Datos ---------- */
@@ -43,6 +52,7 @@ function draftFrom(fecha) {
   return {
     texto: e?.texto || '',
     animo: e?.animo || 0,
+    peso: e?.peso === '' || e?.peso === undefined || e?.peso === null ? '' : Number(e.peso),
     foto_id: e?.foto_id || '',
     foto: null,            // foto nueva { data, mime, preview }
     quitarFoto: false,
@@ -71,7 +81,8 @@ function estado() {
 async function guardar() {
   if (S.saving) return;
   const d = S.draft;
-  if (!d.texto.trim() && !d.animo && !d.foto && !d.foto_id) { toast('Escribe algo, elige tu ánimo o agrega una foto', 'error'); return; }
+  if (!d.texto.trim() && !d.animo && !d.foto && !d.foto_id && d.peso === '') { toast('Escribe algo, elige tu ánimo, tu peso o agrega una foto', 'error'); return; }
+  if (d.peso !== '' && !(d.peso > 20 && d.peso < 400)) { toast('Revisa tu peso (kg)', 'error'); return; }
   S.saving = true;
   setDirty(S.dirty);
   root.querySelector('#d-save')?.setAttribute('disabled', '');
@@ -80,6 +91,7 @@ async function guardar() {
       fecha: S.fecha,
       texto: d.texto,
       animo: d.animo || '',
+      peso: d.peso,
       lat: d.lat, lng: d.lng, lugar: d.lugar,
       foto: d.foto ? { data: d.foto.data, mime: d.foto.mime } : null,
       quitarFoto: d.quitarFoto
@@ -87,6 +99,7 @@ async function guardar() {
     S.entries.set(saved.fecha, saved);
     S.draft = draftFrom(S.fecha);
     S.dirty = false;
+    document.dispatchEvent(new CustomEvent('mv:peso-diario'));
     toast('Entrada guardada', 'ok');
   } catch (e) {
     toast('No se guardó: ' + e.message, 'error');
@@ -157,6 +170,14 @@ function drawEscribir(el) {
       </div>
     </div>
 
+    <div class="card peso-diario">
+      <label class="peso-row">⚖️ <span>Peso del día</span>
+        <input id="d-peso" type="number" step="0.1" min="20" max="400" inputmode="decimal" placeholder="kg" value="${d.peso}">
+        <span class="muted">kg</span>
+      </label>
+      ${d.peso === '' ? `<span class="warn small">Falta registrar tu peso ${esHoy ? 'de hoy' : 'de este día'}</span>` : ''}
+    </div>
+
     <div class="card diario-card">
       <div class="foto-box">
         ${fotoSrc ? `
@@ -204,6 +225,10 @@ function drawEscribir(el) {
     el.querySelectorAll('[data-animo]').forEach(x => x.classList.toggle('active', Number(x.dataset.animo) === d.animo));
     setDirty();
   }));
+
+  // Peso
+  const pesoIn = el.querySelector('#d-peso');
+  pesoIn.oninput = () => { d.peso = pesoIn.value === '' ? '' : Number(pesoIn.value); setDirty(); };
 
   // Texto (sin redibujar para no perder el cursor)
   const ta = el.querySelector('#d-texto');
@@ -326,7 +351,7 @@ function drawEntradas(el) {
               <strong>${esc(cap(fechaLarga(e.fecha)))}</strong>
               ${e.animo ? `<span title="${ANIMO[e.animo].label}">${ANIMO[e.animo].emoji}</span>` : ''}
             </div>
-            ${e.lugar ? `<div class="muted small">📍 ${esc(e.lugar)}</div>` : ''}
+            ${e.lugar || e.peso ? `<div class="muted small">${e.lugar ? `📍 ${esc(e.lugar)}` : ''}${e.lugar && e.peso ? ' · ' : ''}${e.peso ? `⚖️ ${Number(e.peso).toFixed(1)} kg` : ''}</div>` : ''}
             <p class="entry-text">${esc(e.texto.length > 280 ? e.texto.slice(0, 280) + '…' : e.texto) || '<span class="muted">Sin texto</span>'}</p>
           </div>
           ${e.foto_id ? `<img class="entry-thumb" src="${driveImg(e.foto_id, 300)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}

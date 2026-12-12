@@ -1,10 +1,11 @@
 import { api } from '../api.js';
 import { getUser } from '../auth.js';
-import { preparar, telarana, rangoPeriodo, eventos, progreso, puntajeEconomia, AREAS } from '../lib/metricas.js';
+import { preparar, telarana, rangoPeriodo, eventos, eventosGcal, progreso, puntajeEconomia, AREAS, rutinasDelDia, rutinaHecha, objetivosDia, semanaFisico, metasFisico } from '../lib/metricas.js';
 import { radarSVG } from '../lib/radar.js';
 import { idsFotos } from '../lib/tabla.js';
+import { cartera, esMio, MIO } from '../lib/cartera.js';
 import {
-  AREAS as COLORES, esc, today, addDays, monthStart, monthEnd, fechaLarga, fechaCorta, cap, mxn, pct, diasEntre, driveImg
+  AREAS as COLORES, esc, today, addDays, monthStart, monthEnd, weekStart, fechaLarga, fechaCorta, cap, mxn, pct, diasEntre, driveImg
 } from '../utils.js';
 
 const ANIMO_COLOR = { 1: '#ff5d5d', 2: '#ff9f5a', 3: '#f5c542', 4: '#9be36d', 5: '#3ecf8e' };
@@ -13,7 +14,13 @@ const SEM = { rojo: '#ff5d5d', amarillo: '#f5c542', verde: '#3ecf8e' };
 const TIPOS_ENT = { 'Película': '🎬', 'Serie': '📺', 'Libro': '📚', 'Videojuego': '🎮', 'Otro': '✨' };
 
 export async function render(container) {
-  const ctx = preparar(await api('todo.data'));
+  const hoy = today();
+  const [data, gcal] = await Promise.all([
+    api('todo.data'),
+    api('gcal.list', { desde: hoy, hasta: addDays(hoy, 8) }).catch(() => null)  // si falla, el panel sigue
+  ]);
+  const ctx = preparar(data);
+  ctx.gcal = gcal;
   container.innerHTML = panel(ctx);
 }
 
@@ -33,6 +40,7 @@ function panel(ctx) {
     <div class="pgrid">
       ${cardTelarana(ctx)}
       ${cardHabitos(ctx)}
+      ${cardFisico(ctx)}
       ${cardPendientes(ctx)}
       ${cardProximos(ctx)}
       ${cardDiario(ctx)}
@@ -75,6 +83,26 @@ function cardHabitos(ctx) {
     : '<p class="muted">Aún no tienes hábitos.</p>');
 }
 
+function cardFisico(ctx) {
+  const hoy = today();
+  const m = metasFisico(ctx.config);
+  const rut = rutinasDelDia(ctx, hoy);
+  const reg = ctx.fisicoDiario.find(x => x.fecha === hoy) || { pasos: 0, agua_l: 0, estiramiento: false };
+  const od = objetivosDia(ctx, hoy, m);
+  const sem = semanaFisico(ctx, weekStart(hoy), m);
+  const peso = ctx.diario.find(d => d.fecha === hoy)?.peso;
+  const ico = { 'Gimnasio': '🏋️', 'Correr': '🏃', 'Básquetbol': '🏀', 'Otro': '⚡' };
+  return card('🏋️ Físico de hoy', '#/fisico', `
+    ${peso ? `<div class="small">⚖️ Peso de hoy: <b>${Number(peso).toFixed(1)} kg</b></div>` : '<div class="banner warn-banner small">⚖️ Falta registrar tu peso de hoy</div>'}
+    <div class="p-list col">${rut.length ? rut.map(r => `<span class="p-item">${ico[r.tipo]} ${esc(r.nombre)}
+      <small class="${rutinaHecha(ctx, r, hoy) ? 'pos' : 'muted'}">${rutinaHecha(ctx, r, hoy) ? '✓ hecha' : 'pendiente'}</small></span>`).join('') : '<span class="muted small">Hoy es día de descanso 😴</span>'}</div>
+    <div class="p-mini">
+      <div class="p-prog" style="--c:#7c9cff"><span>👟 Pasos <small class="muted">${(reg.pasos || 0).toLocaleString('es-MX')}/${m.pasos.toLocaleString('es-MX')}</small></span><div class="bar"><span style="width:${Math.min(1, reg.pasos / m.pasos) * 100}%"></span></div></div>
+      <div class="p-prog" style="--c:#4cc9f0"><span>💧 Agua <small class="muted">${reg.agua_l || 0}/${m.agua} L</small></span><div class="bar"><span style="width:${Math.min(1, reg.agua_l / m.agua) * 100}%"></span></div></div>
+    </div>
+    <div class="muted small">${m.estiramiento ? (reg.estiramiento ? '🧘 Estiramiento ✓ · ' : '🧘 Estiramiento pendiente · ') : ''}Semana: 🏋️ ${sem.gym}/${m.gym} · 🏀 ${sem.basquet}/${m.basquet} · 🏃 ${sem.km.toFixed(1)}/${m.km} km${od ? ` · objetivos de hoy ${Math.round(od.score * 100)}%` : ''}</div>`);
+}
+
 function cardPendientes(ctx) {
   const hoy = today();
   const pend = ctx.pendientes.filter(p => p.estado === 'pendiente');
@@ -96,8 +124,9 @@ function cardPendientes(ctx) {
 
 function cardProximos(ctx) {
   const hoy = today();
-  const evs = eventos(ctx, hoy, addDays(hoy, 7)).filter(e => !e.hecho);
-  return card('📅 Próximos 7 días', '#/calendario', evs.length ? `<div class="p-list col">${evs.slice(0, 7).map(e => `
+  const evs = [...eventos(ctx, hoy, addDays(hoy, 7)).filter(e => !e.hecho), ...eventosGcal(ctx.gcal || [], hoy, addDays(hoy, 7))]
+    .sort((x, y) => x.fecha.localeCompare(y.fecha) || (x.orden || '99').localeCompare(y.orden || '99'));
+  return card('📅 Próximos 7 días', '#/calendario', evs.length ? `<div class="p-list col">${evs.slice(0, 9).map(e => `
     <span class="p-item"><b class="p-date">${e.fecha === hoy ? 'Hoy' : e.fecha === addDays(hoy, 1) ? 'Mañana' : fechaCorta(e.fecha)}</b>
     <i class="dot-c" style="background:${e.color}"></i>${esc(e.titulo)}</span>`).join('')}</div>`
     : '<p class="muted small">Nada programado esta semana.</p>');
@@ -121,27 +150,20 @@ function cardDiario(ctx) {
     <div class="muted small">Últimos 14 días · racha de <b>${racha}</b> día(s) escribiendo</div>`);
 }
 
-function valorPortafolio(ctx) {
-  return ctx.inversiones.filter(i => i.activo).reduce((s, i) => {
-    const vals = ctx.valuaciones.filter(v => v.inversion_id === i.id).sort((a, b) => a.fecha.localeCompare(b.fecha));
-    const u = vals[vals.length - 1];
-    const flujos = ctx.invMovs.filter(m => m.inversion_id === i.id && (!u || m.fecha > u.fecha))
-      .reduce((t, m) => t + (m.tipo === 'retiro' ? -m.monto : m.monto), 0);
-    return s + (u ? u.valor_mxn : 0) + flujos;
-  }, 0);
-}
-
 function cardDinero(ctx) {
   const hoy = today();
   const a = monthStart(hoy), b = monthEnd(hoy);
-  const list = ctx.dinero.filter(m => m.fecha >= a && m.fecha <= b);
+  const list = ctx.dinero.filter(m => m.fecha >= a && m.fecha <= b && esMio(m));
   const ing = list.filter(m => m.tipo === 'ingreso').reduce((s, m) => s + m.monto, 0);
   const gas = list.filter(m => m.tipo === 'gasto').reduce((s, m) => s + m.monto, 0);
   const lim = ctx.presupuesto.reduce((s, p) => s + p.limite_mensual, 0);
-  const ultima = ctx.dinero.reduce((mx, m) => (m.fecha > mx ? m.fecha : mx), '');
+  const ultima = [...ctx.dinero, ...ctx.transferencias].reduce((mx, m) => (m.fecha > mx ? m.fecha : mx), '');
   const sinReg = ultima ? diasEntre(ultima, hoy) : null;
   const eco = puntajeEconomia(ctx, hoy);
-  const port = valorPortafolio(ctx);
+  const fondos = ctx.fondos.length ? ctx.fondos : [{ id: MIO, nombre: 'Mío', color: '#7c9cff', activo: true }];
+  const cart = cartera({ cuentas: ctx.cuentas, fondos, movs: ctx.dinero, transferencias: ctx.transferencias, inversiones: ctx.inversiones, invMovs: ctx.invMovs, vals: ctx.valuaciones });
+  const mio = cart.fondos.find(f => f.fondo.id === MIO);
+  const otros = cart.fondos.filter(f => f.fondo.id !== MIO && (f.fondo.activo || Math.abs(f.total) > 0.005));
   return card('💰 Dinero del mes', '#/dinero', `
     ${sinReg === null || sinReg > 7 ? `<div class="banner warn-banner small">⏰ ${sinReg === null ? 'Aún no registras movimientos' : `${sinReg} días sin registrar`}</div>` : ''}
     <div class="p-nums">
@@ -153,8 +175,10 @@ function cardDinero(ctx) {
       <div class="bar"><span style="width:${Math.min(1, gas / lim) * 100}%"></span></div></div>` : ''}
     <div class="p-nums">
       ${eco ? `<div><span class="muted small">Puntaje Economía</span><b>${eco.total.toFixed(1)}/10</b></div>` : ''}
-      ${ctx.inversiones.some(i => i.activo) ? `<div><span class="muted small">Inversiones</span><b>${mxn(port, true)}</b></div>` : ''}
-    </div>`);
+      ${ctx.cuentas.length || ctx.inversiones.length ? `<div><span class="muted small">Tu patrimonio</span><b class="${mio?.total < 0 ? 'neg' : ''}">${mxn(mio?.total || 0, true)}</b></div>` : ''}
+    </div>
+    ${otros.length ? `<div class="p-list col">${otros.map(f => `<span class="p-item"><i class="dot-c" style="background:${f.fondo.color}"></i>${esc(f.fondo.nombre)}
+      <small class="muted">${mxn(f.total, true)} · ${f.liquido + f.invertido > 0 ? Math.round(f.invertido / (f.liquido + f.invertido) * 100) : 0}% invertido</small></span>`).join('')}</div>` : ''}`);
 }
 
 function cardAlimentacion(ctx) {

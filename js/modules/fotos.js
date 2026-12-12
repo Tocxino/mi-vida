@@ -91,8 +91,10 @@ async function drawMapa(el) {
   if (!div) return;
   /* global L */
   mapa = L.map(div).setView([25.6866, -100.3161], 11); // Monterrey por defecto
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-    attribution: '&copy; OpenStreetMap &copy; CARTO', maxZoom: 19
+  // Mapa de OpenStreetMap (no requiere clave); el tema oscuro se aplica con CSS
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>', maxZoom: 19,
+    className: 'tiles-oscuros'
   }).addTo(mapa);
   const pts = con.map(x => {
     const ids = idsFotos(x);

@@ -1,4 +1,5 @@
 import { api } from '../api.js';
+import { cartera, esMio, esCredito, fondoDe, MIO } from '../lib/cartera.js';
 import {
   esc, toast, today, addDays, addMonths, monthStart, monthEnd, minDate, fechaLarga, fechaCorta,
   nombreMes, cap, mxn, pct, diasEntre
@@ -7,8 +8,12 @@ import {
 const TIPOS_INV = ['Crypto', 'Acciones', 'CETES', 'Bonos', 'SOFIPO', 'Otro'];
 const TIPO_COLOR = { Crypto: '#f5a524', Acciones: '#7c9cff', CETES: '#3ecf8e', Bonos: '#4cc9f0', SOFIPO: '#b98cff', Otro: '#8a90a2' };
 
+const TIPOS_CUENTA = ['Débito', 'Crédito', 'Efectivo', 'Ahorro', 'Otro'];
+
 const S = {
   movs: [], presupuesto: [], config: {}, inv: [], invMovs: [], vals: [],
+  cuentas: [], fondos: [], transf: [],
+  ctaEditing: null, fondoEditing: null,
   tab: 'movimientos',
   mes: monthStart(today()),
   tipo: 'gasto',
@@ -26,13 +31,42 @@ const d10 = v => String(v || '').slice(0, 10);
 
 async function load() {
   const d = await api('dinero.data');
-  S.movs = d.movs.map(m => ({ ...m, fecha: d10(m.fecha), monto: num(m.monto) }));
+  S.movs = d.movs.map(normMov);
   S.presupuesto = d.presupuesto.map(p => ({ ...p, limite_mensual: num(p.limite_mensual) }));
   S.config = d.config || {};
   S.inv = d.inversiones.map(i => ({ ...i, activo: i.activo === true || String(i.activo).toLowerCase() === 'true' }));
   S.invMovs = d.invMovs.map(m => ({ ...m, fecha: d10(m.fecha), monto: num(m.monto) }));
   S.vals = d.valuaciones.map(v => ({ ...v, fecha: d10(v.fecha), valor_mxn: num(v.valor_mxn) }));
+  S.cuentas = (d.cuentas || []).map(normCuenta);
+  S.fondos = (d.fondos || []).map(normFondo);
+  if (!S.fondos.some(f => f.id === MIO)) S.fondos.unshift({ id: MIO, nombre: 'Mío', color: '#7c9cff', activo: true });
+  S.transf = (d.transferencias || []).map(normTransf);
   S.loaded = true;
+}
+
+const bool = v => v === true || String(v).toLowerCase() === 'true';
+const normCuenta = c => ({ ...c, saldo_inicial: num(c.saldo_inicial), fecha_inicial: d10(c.fecha_inicial), activo: bool(c.activo) });
+const normFondo = f => ({ ...f, activo: bool(f.activo) });
+const normTransf = t => ({ ...t, fecha: d10(t.fecha), monto: num(t.monto) });
+const normMov = m => ({ ...m, fecha: d10(m.fecha), monto: num(m.monto), fondo_id: fondoDe(m) });
+const cuentaPorId = id => S.cuentas.find(c => c.id === id);
+const fondoPorId = id => S.fondos.find(f => f.id === (id || MIO));
+const nombreCuenta = id => cuentaPorId(id)?.nombre || '';
+const nombreFondo = id => fondoPorId(id)?.nombre || 'Mío';
+const variosFondos = () => S.fondos.filter(f => f.activo).length > 1;
+function ultimaCuenta() { try { return localStorage.getItem('mv_cuenta') || ''; } catch { return ''; } }
+function recordarCuenta(id) { try { localStorage.setItem('mv_cuenta', id); } catch { /* sin almacenamiento */ } }
+const opcionesCuenta = (sel, { soloActivos = false, vacia = 'Sin cuenta' } = {}) =>
+  (vacia ? `<option value="">${vacia}</option>` : '') +
+  S.cuentas.filter(c => (c.activo || c.id === sel) && (!soloActivos || !esCredito(c)))
+    .map(c => `<option value="${c.id}" ${sel === c.id ? 'selected' : ''}>${esc(c.nombre)} · ${c.tipo}</option>`).join('');
+const opcionesFondo = sel => S.fondos.filter(f => f.activo || f.id === sel)
+  .map(f => `<option value="${f.id}" ${(sel || MIO) === f.id ? 'selected' : ''}>${esc(f.nombre)}</option>`).join('');
+const etiquetaFondo = id => (id && id !== MIO
+  ? `<span class="tag" style="--c:${fondoPorId(id)?.color || '#f5a524'}">${esc(nombreFondo(id))}</span>` : '');
+
+function calcularCartera() {
+  return cartera({ cuentas: S.cuentas, fondos: S.fondos, movs: S.movs, transferencias: S.transf, inversiones: S.inv, invMovs: S.invMovs, vals: S.vals });
 }
 
 const lista = clave => String(S.config[clave] || '').split(',').map(x => x.trim()).filter(Boolean);
@@ -43,9 +77,10 @@ function categorias(tipo) {
 }
 const metodos = () => lista('metodos_pago');
 
-function delMes(mes = S.mes) {
+/** Movimientos del mes. Por defecto solo los del fondo Mío (los de otros fondos no afectan tus finanzas). */
+function delMes(mes = S.mes, todos = false) {
   const a = mes, b = monthEnd(mes);
-  return S.movs.filter(m => m.fecha >= a && m.fecha <= b);
+  return S.movs.filter(m => m.fecha >= a && m.fecha <= b && (todos || esMio(m)));
 }
 const suma = (list, tipo) => list.filter(m => m.tipo === tipo).reduce((s, m) => s + m.monto, 0);
 
@@ -149,14 +184,14 @@ export async function render(container) {
 }
 
 function draw() {
-  const tabs = { movimientos: 'Movimientos', presupuesto: 'Presupuesto', inversiones: 'Inversiones', ajustes: 'Ajustes' };
+  const tabs = { movimientos: 'Movimientos', cartera: 'Cartera', presupuesto: 'Presupuesto', inversiones: 'Inversiones', ajustes: 'Cuentas y ajustes' };
   root.innerHTML = `
     <div class="tabs scroll">${Object.entries(tabs).map(([k, v]) =>
       `<button class="tab ${S.tab === k ? 'active' : ''}" data-tab="${k}">${v}</button>`).join('')}</div>
     <div id="m-body"></div>`;
   root.querySelectorAll('[data-tab]').forEach(b => (b.onclick = () => { S.tab = b.dataset.tab; S.editing = null; draw(); }));
   const body = root.querySelector('#m-body');
-  ({ movimientos: drawMovs, presupuesto: drawPresupuesto, inversiones: drawInversiones, ajustes: drawAjustes })[S.tab](body);
+  ({ movimientos: drawMovs, cartera: drawCartera, presupuesto: drawPresupuesto, inversiones: drawInversiones, ajustes: drawAjustes })[S.tab](body);
 }
 
 function mesNav() {
@@ -175,7 +210,7 @@ function bindMesNav(el) {
 }
 
 function recordatorio() {
-  const ultima = S.movs.reduce((mx, m) => (m.fecha > mx ? m.fecha : mx), '');
+  const ultima = [...S.movs, ...S.transf].reduce((mx, m) => (m.fecha > mx ? m.fecha : mx), '');
   if (!ultima) return `<div class="banner">👋 Empieza registrando tus gastos e ingresos. La meta es actualizar al menos una vez por semana.</div>`;
   const n = diasEntre(ultima, today());
   if (n <= 7) return '';
@@ -184,19 +219,26 @@ function recordatorio() {
 
 /* ----- Movimientos ----- */
 function drawMovs(el) {
-  const list = delMes();
+  const list = delMes();                       // solo fondo Mío para los totales
+  const todos = delMes(S.mes, true);           // todos los fondos para la lista
+  const transfMes = S.transf.filter(t => t.fecha >= S.mes && t.fecha <= monthEnd(S.mes));
   const ingresos = suma(list, 'ingreso'), gastos = suma(list, 'gasto');
   const limTotal = S.presupuesto.reduce((s, p) => s + p.limite_mensual, 0);
   const porCat = Object.entries(gastoPorCategoria(list)).sort((a, b) => b[1] - a[1]);
   const maxCat = porCat[0]?.[1] || 1;
-  const e = S.editing ? S.movs.find(m => m.id === S.editing) : null;
-  if (e) S.tipo = e.tipo;
+  const e = S.editing ? S.movs.find(m => m.id === S.editing) || S.transf.find(t => t.id === S.editing) : null;
+  if (e) S.tipo = e.de_cuenta !== undefined ? 'transferencia' : e.tipo;
 
+  const items = [
+    ...todos.map(m => ({ ...m, kind: 'mov' })),
+    ...transfMes.map(t => ({ ...t, kind: 'transf' }))
+  ].sort((a, b) => b.fecha.localeCompare(a.fecha));
   const porFecha = {};
-  [...list].sort((a, b) => b.fecha.localeCompare(a.fecha)).forEach(m => (porFecha[m.fecha] ||= []).push(m));
+  items.forEach(m => (porFecha[m.fecha] ||= []).push(m));
 
   el.innerHTML = `
     ${recordatorio()}
+    ${!S.cuentas.length ? '<div class="banner">💳 Da de alta tus cuentas en <b>Cuentas y ajustes</b> para llevar el saldo de cada una.</div>' : ''}
     <div class="toolbar">${mesNav()}</div>
 
     <div class="card">
@@ -206,42 +248,10 @@ function drawMovs(el) {
         <div><strong class="${ingresos - gastos >= 0 ? 'pos' : 'neg'}">${mxn(ingresos - gastos, true)}</strong><span>balance</span></div>
         <div><strong>${limTotal ? pct(gastos / limTotal, 0) : '—'}</strong><span>del presupuesto usado</span></div>
       </div>
+      ${variosFondos() ? '<p class="hint">Totales, presupuesto y puntaje solo cuentan tu fondo <b>Mío</b>.</p>' : ''}
     </div>
 
-    <form class="card form" id="mov-form">
-      <div class="form-head">
-        <h3 class="card-title">${e ? 'Editar movimiento' : 'Registrar movimiento'}</h3>
-        <div class="seg">
-          <button type="button" class="${S.tipo === 'gasto' ? 'active' : ''}" data-tipo="gasto">Gasto</button>
-          <button type="button" class="${S.tipo === 'ingreso' ? 'active' : ''}" data-tipo="ingreso">Ingreso</button>
-        </div>
-      </div>
-      <div class="row">
-        <label>Monto
-          <input name="monto" type="number" step="0.01" min="0.01" inputmode="decimal" required placeholder="0.00" value="${e ? e.monto : ''}" class="big-input">
-        </label>
-        <label>Categoría
-          <select name="categoria" required>${categorias(S.tipo).map(c =>
-            `<option ${e?.categoria === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
-        </label>
-      </div>
-      <div class="row">
-        <label>Método
-          <select name="metodo_pago"><option value="">—</option>${metodos().map(c =>
-            `<option ${e?.metodo_pago === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
-        </label>
-        <label>Fecha
-          <input name="fecha" type="date" required max="${today()}" value="${e?.fecha || minDate(today(), monthEnd(S.mes))}">
-        </label>
-      </div>
-      <label>Descripción
-        <input name="descripcion" maxlength="140" placeholder="Opcional: ¿en qué?" value="${esc(e?.descripcion || '')}">
-      </label>
-      <div class="form-actions">
-        ${e ? '<button type="button" class="btn ghost" id="mov-cancel">Cancelar</button>' : ''}
-        <button class="btn primary" type="submit">${e ? 'Guardar cambios' : `Agregar ${S.tipo}`}</button>
-      </div>
-    </form>
+    ${formMov(e)}
 
     ${porCat.length ? `
       <div class="card">
@@ -261,17 +271,7 @@ function drawMovs(el) {
     ${Object.keys(porFecha).length ? Object.entries(porFecha).map(([f, ms]) => `
       <div class="day-group">
         <div class="day-label">${esc(cap(fechaLarga(f)))}</div>
-        <div class="list">${ms.map(m => `
-          <div class="mov">
-            <div class="mov-main">
-              <strong>${esc(m.categoria)}</strong>
-              <span class="muted small">${[m.descripcion, m.metodo_pago].filter(Boolean).map(esc).join(' · ')}</span>
-            </div>
-            <span class="mov-monto ${m.tipo === 'gasto' ? 'neg' : 'pos'}">${m.tipo === 'gasto' ? '−' : '+'}${mxn(m.monto)}</span>
-            <button class="icon-btn small" data-edit="${m.id}" title="Editar">✎</button>
-            <button class="icon-btn small" data-del="${m.id}" title="Borrar">✕</button>
-          </div>`).join('')}
-        </div>
+        <div class="list">${ms.map(m => m.kind === 'transf' ? filaTransf(m) : filaMov(m)).join('')}</div>
       </div>`).join('') : '<p class="muted">Sin movimientos este mes.</p>'}`;
 
   bindMesNav(el);
@@ -286,17 +286,25 @@ function drawMovs(el) {
   const form = el.querySelector('#mov-form');
   form.onsubmit = async ev => {
     ev.preventDefault();
-    const data = { ...Object.fromEntries(new FormData(form)), tipo: S.tipo };
-    if (e) data.id = e.id;
+    const fd = Object.fromEntries(new FormData(form));
     const btn = form.querySelector('[type=submit]');
     btn.disabled = true;
     try {
-      const saved = await api('dinero.save', data);
-      const m = { ...saved, fecha: d10(saved.fecha), monto: num(saved.monto) };
-      const i = S.movs.findIndex(x => x.id === m.id);
-      if (i >= 0) S.movs[i] = m; else S.movs.push(m);
+      if (S.tipo === 'transferencia') {
+        const saved = normTransf(await api('tabla.save', { tabla: 'Transferencias', id: e?.id, datos: fd }));
+        const i = S.transf.findIndex(x => x.id === saved.id);
+        if (i >= 0) S.transf[i] = saved; else S.transf.push(saved);
+        toast(e ? 'Transferencia actualizada' : 'Transferencia registrada', 'ok');
+      } else {
+        const data = { ...fd, tipo: S.tipo, metodo_pago: nombreCuenta(fd.cuenta_id) };
+        if (e) data.id = e.id;
+        const m = normMov(await api('dinero.save', data));
+        const i = S.movs.findIndex(x => x.id === m.id);
+        if (i >= 0) S.movs[i] = m; else S.movs.push(m);
+        if (fd.cuenta_id) recordarCuenta(fd.cuenta_id);
+        toast(e ? 'Movimiento actualizado' : `${cap(S.tipo)} registrado`, 'ok');
+      }
       S.editing = null;
-      toast(e ? 'Movimiento actualizado' : `${cap(S.tipo)} registrado`, 'ok');
       draw();
       root.querySelector('#mov-form input[name=monto]')?.focus();
     } catch (err) { toast(err.message, 'error'); btn.disabled = false; }
@@ -315,6 +323,167 @@ function drawMovs(el) {
       draw();
     } catch (err) { toast(err.message, 'error'); }
   }));
+  el.querySelectorAll('[data-tdel]').forEach(b => (b.onclick = async () => {
+    const t = S.transf.find(x => x.id === b.dataset.tdel);
+    if (!confirm(`¿Borrar la transferencia de ${mxn(t.monto)}? No se puede deshacer.`)) return;
+    try {
+      await api('tabla.delete', { tabla: 'Transferencias', id: t.id });
+      S.transf = S.transf.filter(x => x.id !== t.id);
+      toast('Transferencia borrada', 'ok');
+      draw();
+    } catch (err) { toast(err.message, 'error'); }
+  }));
+}
+
+function formMov(e) {
+  const tipos = { gasto: 'Gasto', ingreso: 'Ingreso', transferencia: 'Transferencia' };
+  const fecha = e?.fecha || minDate(today(), monthEnd(S.mes));
+  const head = `
+    <div class="form-head">
+      <h3 class="card-title">${e ? 'Editar' : 'Registrar'}</h3>
+      <div class="seg">${Object.entries(tipos).map(([k, v]) =>
+        `<button type="button" class="${S.tipo === k ? 'active' : ''}" data-tipo="${k}" ${e && S.tipo !== k ? 'disabled' : ''}>${v}</button>`).join('')}</div>
+    </div>`;
+  const acciones = `
+    <div class="form-actions">
+      ${e ? '<button type="button" class="btn ghost" id="mov-cancel">Cancelar</button>' : ''}
+      <button class="btn primary" type="submit">${e ? 'Guardar cambios' : `Agregar ${tipos[S.tipo].toLowerCase()}`}</button>
+    </div>`;
+
+  if (S.tipo === 'transferencia') {
+    return `
+      <form class="card form" id="mov-form">
+        ${head}
+        <div class="row">
+          <label>Monto<input name="monto" type="number" step="0.01" min="0.01" inputmode="decimal" required placeholder="0.00" value="${e ? e.monto : ''}" class="big-input"></label>
+          <label>Fecha<input name="fecha" type="date" required max="${today()}" value="${fecha}"></label>
+        </div>
+        <div class="transfer-box">
+          <div class="row">
+            <label>De la cuenta<select name="de_cuenta" required>${opcionesCuenta(e?.de_cuenta || ultimaCuenta(), { vacia: '' })}</select></label>
+            ${variosFondos() ? `<label>Del fondo<select name="de_fondo">${opcionesFondo(e?.de_fondo)}</select></label>` : `<input type="hidden" name="de_fondo" value="${MIO}">`}
+          </div>
+          <div class="transfer-arrow">↓</div>
+          <div class="row">
+            <label>A la cuenta<select name="a_cuenta" required>${opcionesCuenta(e?.a_cuenta, { vacia: '' })}</select></label>
+            ${variosFondos() ? `<label>Al fondo<select name="a_fondo">${opcionesFondo(e?.a_fondo)}</select></label>` : `<input type="hidden" name="a_fondo" value="${MIO}">`}
+          </div>
+        </div>
+        <label>Nota<input name="nota" maxlength="140" placeholder="Ej. pago de tarjeta, cambio de banco" value="${esc(e?.nota || '')}"></label>
+        <p class="hint">Mueve dinero entre cuentas o entre fondos. No cuenta como gasto ni como ingreso. Para pagar una tarjeta de crédito: de tu cuenta de débito a la tarjeta.</p>
+        ${acciones}
+      </form>`;
+  }
+  return `
+    <form class="card form" id="mov-form">
+      ${head}
+      <div class="row">
+        <label>Monto<input name="monto" type="number" step="0.01" min="0.01" inputmode="decimal" required placeholder="0.00" value="${e ? e.monto : ''}" class="big-input"></label>
+        <label>Categoría<select name="categoria" required>${categorias(S.tipo).map(c =>
+          `<option ${e?.categoria === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
+      </div>
+      <div class="row">
+        <label>${S.tipo === 'gasto' ? 'Pagado con' : 'Entró a'}<select name="cuenta_id">${opcionesCuenta(e ? e.cuenta_id : ultimaCuenta())}</select></label>
+        ${variosFondos() ? `<label>Fondo<select name="fondo_id">${opcionesFondo(e?.fondo_id)}</select></label>` : `<input type="hidden" name="fondo_id" value="${MIO}">`}
+        <label>Fecha<input name="fecha" type="date" required max="${today()}" value="${fecha}"></label>
+      </div>
+      <label>Descripción<input name="descripcion" maxlength="140" placeholder="Opcional: ¿en qué?" value="${esc(e?.descripcion || '')}"></label>
+      ${acciones}
+    </form>`;
+}
+
+function filaMov(m) {
+  return `
+    <div class="mov">
+      <div class="mov-main">
+        <strong>${esc(m.categoria)} ${etiquetaFondo(m.fondo_id)}</strong>
+        <span class="muted small">${[m.descripcion, nombreCuenta(m.cuenta_id) || m.metodo_pago].filter(Boolean).map(esc).join(' · ')}</span>
+      </div>
+      <span class="mov-monto ${m.tipo === 'gasto' ? 'neg' : 'pos'}">${m.tipo === 'gasto' ? '−' : '+'}${mxn(m.monto)}</span>
+      <button class="icon-btn small" data-edit="${m.id}" title="Editar">✎</button>
+      <button class="icon-btn small" data-del="${m.id}" title="Borrar">✕</button>
+    </div>`;
+}
+
+function filaTransf(t) {
+  const lado = (c, f) => `${esc(nombreCuenta(c) || '¿?')}${variosFondos() ? ` <small class="muted">(${esc(nombreFondo(f))})</small>` : ''}`;
+  return `
+    <div class="mov transf">
+      <div class="mov-main">
+        <strong>↔ Transferencia</strong>
+        <span class="muted small">${lado(t.de_cuenta, t.de_fondo)} → ${lado(t.a_cuenta, t.a_fondo)}${t.nota ? ' · ' + esc(t.nota) : ''}</span>
+      </div>
+      <span class="mov-monto">${mxn(t.monto)}</span>
+      <button class="icon-btn small" data-edit="${t.id}" title="Editar">✎</button>
+      <button class="icon-btn small" data-tdel="${t.id}" title="Borrar">✕</button>
+    </div>`;
+}
+
+/* ----- Cartera ----- */
+function drawCartera(el) {
+  const c = calcularCartera();
+  const fondos = c.fondos.filter(f => f.fondo.activo || Math.abs(f.total) > 0.005);
+  const total = fondos.reduce((s, f) => s + f.total, 0);
+  const liquido = fondos.reduce((s, f) => s + f.liquido, 0);
+  const deuda = fondos.reduce((s, f) => s + f.deuda, 0);
+  const invertido = fondos.reduce((s, f) => s + f.invertido, 0);
+
+  el.innerHTML = `
+    <div class="card">
+      <div class="stats">
+        <div><strong>${mxn(total, true)}</strong><span>total administrado</span></div>
+        <div><strong class="liq-txt">${mxn(liquido, true)}</strong><span>líquido en cuentas</span></div>
+        <div><strong class="inv-txt">${mxn(invertido, true)}</strong><span>invertido</span></div>
+        <div><strong class="${deuda > 0 ? 'neg' : ''}">${mxn(deuda, true)}</strong><span>deuda en tarjetas</span></div>
+      </div>
+      <div class="mood-legend"><span><i class="leg-liq"></i>Líquido</span><span><i class="leg-inv"></i>Invertido</span><span><i class="leg-deuda"></i>Deuda</span></div>
+    </div>
+
+    <div class="fondo-grid">${fondos.map(f => tarjetaFondo(f)).join('')}</div>
+
+    <div class="card">
+      <h3 class="card-title">Saldo por cuenta</h3>
+      ${c.cuentas.filter(x => x.cuenta.activo || Math.abs(x.total) > 0.005).map(x => `
+        <div class="cta-row">
+          <div class="cta-main">
+            <strong>${esc(x.cuenta.nombre)}</strong>
+            <span class="muted small">${x.cuenta.tipo}${x.porFondo.length > 1 || (x.porFondo[0] && x.porFondo[0].fondo.id !== MIO)
+              ? ' · ' + x.porFondo.map(p => `${esc(p.fondo.nombre)} ${mxn(p.monto, true)}`).join(' · ') : ''}</span>
+          </div>
+          <b class="${esCredito(x.cuenta) ? (x.total > 0 ? 'neg' : '') : x.total < 0 ? 'neg' : ''}">
+            ${esCredito(x.cuenta) ? (x.total > 0 ? `debes ${mxn(x.total)}` : x.total < 0 ? `a favor ${mxn(-x.total)}` : mxn(0)) : mxn(x.total)}</b>
+        </div>`).join('') || '<p class="muted">Agrega tus cuentas en Cuentas y ajustes.</p>'}
+      <p class="hint">El saldo parte del saldo inicial de cada cuenta y suma los movimientos desde su fecha inicial.</p>
+    </div>`;
+}
+
+function tarjetaFondo(f) {
+  const base = Math.max(f.liquido + f.invertido, 0.01);
+  const pctLiq = Math.max(0, f.liquido) / base * 100;
+  return `
+    <div class="card fondo-card" style="--c:${f.fondo.color || '#7c9cff'}">
+      <div class="fondo-head">
+        <div><span class="dot-c"></span> <b>${esc(f.fondo.nombre)}</b></div>
+        <strong class="${f.total < 0 ? 'neg' : ''}">${mxn(f.total, true)}</strong>
+      </div>
+      <div class="comp-bar">
+        ${f.liquido > 0 ? `<span class="seg-liq" style="width:${pctLiq}%" title="Líquido ${mxn(f.liquido)}"></span>` : ''}
+        ${f.invs.filter(x => x.valor > 0).map(x => `<span class="seg-inv" style="width:${x.valor / base * 100}%;--t:${TIPO_COLOR[x.inv.tipo] || '#b98cff'}" title="${esc(x.inv.instrumento)} ${mxn(x.valor)}"></span>`).join('')}
+      </div>
+      <div class="fondo-cols">
+        <div>
+          <div class="muted small">Líquido <b class="liq-txt">${mxn(f.liquido, true)}</b></div>
+          ${f.porCuenta.filter(x => !esCredito(x.cuenta)).map(x => `<div class="fondo-line"><span>${esc(x.cuenta.nombre)}</span><span>${mxn(x.monto, true)}</span></div>`).join('')}
+          ${f.deuda > 0 ? `<div class="muted small" style="margin-top:6px">Deuda <b class="neg">${mxn(f.deuda, true)}</b></div>
+            ${f.porCuenta.filter(x => esCredito(x.cuenta) && x.monto > 0).map(x => `<div class="fondo-line"><span>${esc(x.cuenta.nombre)}</span><span class="neg">−${mxn(x.monto, true)}</span></div>`).join('')}` : ''}
+        </div>
+        <div>
+          <div class="muted small">Invertido <b class="inv-txt">${mxn(f.invertido, true)}</b></div>
+          ${f.invs.map(x => `<div class="fondo-line"><span><i class="dot-c" style="background:${TIPO_COLOR[x.inv.tipo]}"></i> ${esc(x.inv.instrumento)}</span><span>${mxn(x.valor, true)}</span></div>`).join('') || '<div class="muted small">Sin inversiones</div>'}
+        </div>
+      </div>
+      ${f.liquido + f.invertido > 0 ? `<p class="hint">${pct(f.invertido / (f.liquido + f.invertido), 0)} invertido</p>` : ''}
+    </div>`;
 }
 
 /* ----- Presupuesto ----- */
@@ -461,7 +630,10 @@ function drawInversiones(el) {
         <label>Nombre<input name="instrumento" required maxlength="60" placeholder="Ej. CETES 28 días, Bitcoin, VOO" value="${esc(x?.instrumento || '')}"></label>
         <label>Tipo<select name="tipo">${TIPOS_INV.map(t => `<option ${x?.tipo === t ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
       </div>
-      <label>Plataforma<input name="plataforma" maxlength="60" placeholder="Ej. Cetesdirecto, GBM, Bitso, Nu, Klar" value="${esc(x?.plataforma || '')}"></label>
+      <div class="row">
+        <label>Plataforma<input name="plataforma" maxlength="60" placeholder="Ej. Cetesdirecto, GBM, Bitso, Nu, Klar" value="${esc(x?.plataforma || '')}"></label>
+        <label>Fondo (de quién es)<select name="fondo_id">${opcionesFondo(x?.fondo_id)}</select></label>
+      </div>
       <div class="form-actions">
         ${x ? '<button type="button" class="btn ghost" id="inv-cancel">Cancelar</button>' : ''}
         <button class="btn primary" type="submit">${x ? 'Guardar' : 'Agregar instrumento'}</button>
@@ -484,7 +656,7 @@ function invCard(i, info) {
       <div class="inv-head">
         <div>
           <strong>${esc(i.instrumento)}</strong>
-          <div class="habit-meta"><span class="tag">${esc(i.tipo)}</span>${i.plataforma ? `<span>${esc(i.plataforma)}</span>` : ''}</div>
+          <div class="habit-meta"><span class="tag">${esc(i.tipo)}</span>${i.plataforma ? `<span>${esc(i.plataforma)}</span>` : ''}${etiquetaFondo(i.fondo_id)}</div>
         </div>
         <div class="inv-valor">
           <strong>${mxn(info.valor, true)}</strong>
@@ -508,6 +680,8 @@ function invCard(i, info) {
           <label>${acc === 'valuacion' ? 'Valor actual total (MXN)' : `Monto de la ${acc}`}
             <input name="monto" type="number" step="0.01" min="0" inputmode="decimal" required autofocus placeholder="0.00"></label>
           <label>Fecha<input name="fecha" type="date" required max="${today()}" value="${today()}"></label>
+          ${acc === 'valuacion' ? '' : `<label>${acc === 'retiro' ? 'Entra a la cuenta' : 'Sale de la cuenta'}
+            <select name="cuenta_id">${opcionesCuenta('', { soloActivos: true, vacia: 'Ninguna (dinero externo)' })}</select></label>`}
           <div class="form-actions">
             <button type="button" class="btn ghost small" data-accclose>Cancelar</button>
             <button class="btn primary small" type="submit">Guardar</button>
@@ -519,7 +693,7 @@ function invCard(i, info) {
 
 function detalleInv(i, info) {
   const hist = [
-    ...info.movs.map(m => ({ fecha: m.fecha, txt: m.tipo === 'retiro' ? 'Retiro' : 'Aportación', monto: signo(m), id: m.id, kind: 'mov' })),
+    ...info.movs.map(m => ({ fecha: m.fecha, txt: (m.tipo === 'retiro' ? 'Retiro' : 'Aportación') + (m.cuenta_id ? (m.tipo === 'retiro' ? ' → ' : ' ← ') + nombreCuenta(m.cuenta_id) : ''), monto: signo(m), id: m.id, kind: 'mov' })),
     ...info.vals.map(v => ({ fecha: v.fecha, txt: 'Valuación', monto: v.valor_mxn, id: v.id, kind: 'val' }))
   ].sort((a, b) => b.fecha.localeCompare(a.fecha));
   return `
@@ -566,7 +740,7 @@ function bindInversiones(el) {
         S.vals = S.vals.filter(x => x.id !== v.id);
         S.vals.push({ ...v, fecha: d10(v.fecha), valor_mxn: num(v.valor_mxn) });
       } else {
-        const m = await api('inv.mov.save', { inversion_id: id, fecha: fd.fecha, tipo: kind, monto: fd.monto });
+        const m = await api('inv.mov.save', { inversion_id: id, fecha: fd.fecha, tipo: kind, monto: fd.monto, cuenta_id: fd.cuenta_id || '' });
         S.invMovs.push({ ...m, fecha: d10(m.fecha), monto: num(m.monto) });
       }
       S.invAccion = null;
@@ -615,20 +789,137 @@ function bindInversiones(el) {
   };
 }
 
-/* ----- Ajustes ----- */
+/* ----- Cuentas y ajustes ----- */
 function drawAjustes(el) {
-  const campos = [
-    ['categorias_gasto', 'Categorías de gasto'],
-    ['categorias_ingreso', 'Categorías de ingreso'],
-    ['metodos_pago', 'Métodos de pago']
-  ];
-  el.innerHTML = campos.map(([k, t]) => `
+  const ce = S.ctaEditing ? cuentaPorId(S.ctaEditing) : null;
+  const fe = S.fondoEditing ? fondoPorId(S.fondoEditing) : null;
+  const campos = [['categorias_gasto', 'Categorías de gasto'], ['categorias_ingreso', 'Categorías de ingreso']];
+
+  el.innerHTML = `
+    <div class="card">
+      <h3 class="card-title">Cuentas e instrumentos</h3>
+      <div class="list">${S.cuentas.map(c => `
+        <div class="mov ${c.activo ? '' : 'archived'}">
+          <div class="mov-main"><strong>${esc(c.nombre)}</strong>
+            <span class="muted small">${c.tipo} · saldo inicial ${mxn(c.saldo_inicial)}${esCredito(c) ? ' (deuda)' : ''} al ${fechaCorta(c.fecha_inicial)}${c.activo ? '' : ' · archivada'}</span></div>
+          <button class="icon-btn small" data-cedit="${c.id}" title="Editar">✎</button>
+          <button class="btn small ghost" data-carch="${c.id}">${c.activo ? 'Archivar' : 'Reactivar'}</button>
+        </div>`).join('') || '<p class="muted">Aún no tienes cuentas.</p>'}
+      </div>
+      <form class="form sub-form" id="cta-form">
+        <h4>${ce ? 'Editar cuenta' : 'Agregar cuenta'}</h4>
+        <div class="row">
+          <label>Nombre<input name="nombre" required maxlength="50" placeholder="Ej. BBVA Débito, Efectivo, Nu Ahorro" value="${esc(ce?.nombre || '')}"></label>
+          <label>Tipo<select name="tipo">${TIPOS_CUENTA.map(t => `<option ${(ce?.tipo || 'Débito') === t ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+        </div>
+        <div class="row">
+          <label>Saldo inicial<input name="saldo_inicial" type="number" step="0.01" inputmode="decimal" value="${ce ? ce.saldo_inicial : ''}" placeholder="0.00"></label>
+          <label>Al día<input name="fecha_inicial" type="date" max="${today()}" value="${ce?.fecha_inicial || today()}"></label>
+        </div>
+        <p class="hint">En tarjetas de crédito el saldo es lo que <b>debes</b>. Los movimientos anteriores a la fecha ya están incluidos en este saldo; solo se suman los de esa fecha en adelante.</p>
+        <div class="form-actions">
+          ${ce ? '<button type="button" class="btn ghost" id="cta-cancel">Cancelar</button>' : ''}
+          <button class="btn primary" type="submit">${ce ? 'Guardar cuenta' : 'Agregar cuenta'}</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="card">
+      <h3 class="card-title">Fondos</h3>
+      <p class="hint" style="margin-top:-6px">Un fondo indica de quién es el dinero. Tus movimientos van a <b>Mío</b>; el dinero que administras de otras personas va en su propio fondo y no afecta tu presupuesto ni tu puntaje.</p>
+      <div class="list" style="margin-top:10px">${S.fondos.map(f => `
+        <div class="mov ${f.activo ? '' : 'archived'}">
+          <span class="dot-c" style="--c:${f.color}"></span>
+          <div class="mov-main"><strong>${esc(f.nombre)}</strong>${f.id === MIO ? '<span class="muted small">Fondo personal</span>' : ''}</div>
+          <button class="icon-btn small" data-fedit="${f.id}" title="Editar">✎</button>
+          ${f.id === MIO ? '' : `<button class="btn small ghost" data-farch="${f.id}">${f.activo ? 'Archivar' : 'Reactivar'}</button>`}
+        </div>`).join('')}
+      </div>
+      <form class="form sub-form" id="fondo-form">
+        <h4>${fe ? 'Editar fondo' : 'Agregar fondo'}</h4>
+        <div class="row">
+          <label>Nombre<input name="nombre" required maxlength="40" placeholder="Ej. Fondo Cornelio" value="${esc(fe?.nombre || '')}"></label>
+          <label>Color<input name="color" type="color" value="${fe?.color || '#f5a524'}" class="color-input"></label>
+        </div>
+        ${fe ? '' : `
+        <div class="row">
+          <label>Saldo inicial (opcional)<input name="saldo" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0.00"></label>
+          <label>¿En qué cuenta está?<select name="cuenta_id">${opcionesCuenta(ultimaCuenta(), { soloActivos: true, vacia: 'Elige una cuenta' })}</select></label>
+        </div>
+        <p class="hint">El saldo inicial se registra como un ingreso de ese fondo en la cuenta que elijas. Si ese dinero está invertido, asigna el fondo a la inversión en la pestaña Inversiones.</p>`}
+        <div class="form-actions">
+          ${fe ? '<button type="button" class="btn ghost" id="fondo-cancel">Cancelar</button>' : ''}
+          <button class="btn primary" type="submit">${fe ? 'Guardar fondo' : 'Agregar fondo'}</button>
+        </div>
+      </form>
+    </div>
+
+    ${campos.map(([k, t]) => `
     <form class="card form" data-cfg="${k}">
       <h3 class="card-title">${t}</h3>
       <textarea name="valor" rows="${Math.max(4, lista(k).length + 1)}" class="list-input">${esc(lista(k).join('\n'))}</textarea>
       <p class="hint">Una por línea. Cambiar el nombre aquí no modifica los movimientos que ya registraste.</p>
       <div class="form-actions"><button class="btn primary" type="submit">Guardar</button></div>
-    </form>`).join('');
+    </form>`).join('')}`;
+
+  // Cuentas
+  el.querySelector('#cta-form').onsubmit = async ev => {
+    ev.preventDefault();
+    const datos = { ...Object.fromEntries(new FormData(ev.target)), activo: ce ? ce.activo : true };
+    try {
+      const saved = normCuenta(await api('tabla.save', { tabla: 'Cuentas', id: ce?.id, datos }));
+      const i = S.cuentas.findIndex(x => x.id === saved.id);
+      if (i >= 0) S.cuentas[i] = saved; else S.cuentas.push(saved);
+      S.ctaEditing = null;
+      toast('Cuenta guardada', 'ok');
+      draw();
+    } catch (err) { toast(err.message, 'error'); }
+  };
+  el.querySelector('#cta-cancel')?.addEventListener('click', () => { S.ctaEditing = null; draw(); });
+  el.querySelectorAll('[data-cedit]').forEach(b => (b.onclick = () => { S.ctaEditing = b.dataset.cedit; draw(); el.querySelector('#cta-form')?.scrollIntoView({ behavior: 'smooth' }); }));
+  el.querySelectorAll('[data-carch]').forEach(b => (b.onclick = async () => {
+    const c = cuentaPorId(b.dataset.carch);
+    try {
+      const saved = normCuenta(await api('tabla.save', { tabla: 'Cuentas', id: c.id, datos: { ...c, activo: !c.activo } }));
+      Object.assign(c, saved);
+      draw();
+    } catch (err) { toast(err.message, 'error'); }
+  }));
+
+  // Fondos
+  el.querySelector('#fondo-form').onsubmit = async ev => {
+    ev.preventDefault();
+    const fd = Object.fromEntries(new FormData(ev.target));
+    const saldo = num(fd.saldo);
+    if (!fe && saldo > 0 && !fd.cuenta_id) return toast('Elige en qué cuenta está el saldo inicial', 'error');
+    try {
+      const saved = normFondo(await api('tabla.save', { tabla: 'Fondos', id: fe?.id, datos: { nombre: fd.nombre, color: fd.color, activo: fe ? fe.activo : true } }));
+      const i = S.fondos.findIndex(x => x.id === saved.id);
+      if (i >= 0) S.fondos[i] = saved; else S.fondos.push(saved);
+      if (!fe && saldo > 0) {
+        const m = normMov(await api('dinero.save', {
+          tipo: 'ingreso', categoria: 'Saldo inicial', monto: saldo, fecha: today(),
+          cuenta_id: fd.cuenta_id, fondo_id: saved.id, descripcion: `Saldo inicial de ${saved.nombre}`, metodo_pago: nombreCuenta(fd.cuenta_id)
+        }));
+        S.movs.push(m);
+      }
+      S.fondoEditing = null;
+      toast('Fondo guardado', 'ok');
+      draw();
+    } catch (err) { toast(err.message, 'error'); }
+  };
+  el.querySelector('#fondo-cancel')?.addEventListener('click', () => { S.fondoEditing = null; draw(); });
+  el.querySelectorAll('[data-fedit]').forEach(b => (b.onclick = () => { S.fondoEditing = b.dataset.fedit; draw(); el.querySelector('#fondo-form')?.scrollIntoView({ behavior: 'smooth' }); }));
+  el.querySelectorAll('[data-farch]').forEach(b => (b.onclick = async () => {
+    const f = fondoPorId(b.dataset.farch);
+    try {
+      const saved = normFondo(await api('tabla.save', { tabla: 'Fondos', id: f.id, datos: { ...f, activo: !f.activo } }));
+      Object.assign(f, saved);
+      draw();
+    } catch (err) { toast(err.message, 'error'); }
+  }));
+
+  // Categorías
   el.querySelectorAll('[data-cfg]').forEach(f => (f.onsubmit = async ev => {
     ev.preventDefault();
     const valor = f.valor.value.split('\n').map(x => x.trim().replace(/,/g, ' ')).filter(Boolean).join(', ');

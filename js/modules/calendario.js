@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { preparar, eventos, progreso, FUENTES } from '../lib/metricas.js';
+import { preparar, eventos, eventosGcal, progreso, FUENTES } from '../lib/metricas.js';
 import {
   esc, today, addDays, addMonths, weekStart, monthStart, monthEnd, fechaLarga, nombreMes, cap, parse, mxn
 } from '../utils.js';
@@ -7,13 +7,35 @@ import {
 const ANIMO_COLOR = { 1: '#ff5d5d', 2: '#ff9f5a', 3: '#f5c542', 4: '#9be36d', 5: '#3ecf8e' };
 const ANIMO_EMOJI = { 1: '😞', 2: '😕', 3: '😐', 4: '🙂', 5: '😄' };
 
-const S = { ctx: null, mes: monthStart(today()), sel: today(), ocultas: new Set() };
+const S = { ctx: null, mes: monthStart(today()), sel: today(), ocultas: new Set(), gcal: { desde: '', hasta: '', items: [], error: '' } };
 let root;
 
 export async function render(container) {
   root = container;
-  S.ctx = preparar(await api('todo.data'));
+  const [a, b] = rangoVista();
+  const [data] = await Promise.all([api('todo.data'), cargarGcal(a, b, true)]);
+  S.ctx = preparar(data);
   draw();
+}
+
+/** Rango visible: semanas del mes + los próximos 30 días */
+function rangoVista() {
+  const a = weekStart(S.mes);
+  const fin = addDays(weekStart(monthEnd(S.mes)), 6);
+  const prox = addDays(today(), 30);
+  return [a < today() ? a : today(), fin > prox ? fin : prox];
+}
+
+/** Lee Google Calendar si el rango no está cargado. No detiene la página si falla. */
+async function cargarGcal(a, b, forzar = false) {
+  if (!forzar && S.gcal.desde && a >= S.gcal.desde && b <= S.gcal.hasta) return false;
+  const desde = addDays(a, -7), hasta = addDays(b, 14);
+  try {
+    S.gcal = { desde, hasta, items: await api('gcal.list', { desde, hasta }), error: '' };
+  } catch (e) {
+    S.gcal = { desde: '', hasta: '', items: [], error: e.message };
+  }
+  return true;
 }
 
 function cumplimientoDia(f) {
@@ -26,7 +48,10 @@ function draw() {
   const ctx = S.ctx;
   const a = weekStart(S.mes);
   const b = addDays(weekStart(monthEnd(S.mes)), 6);
-  const evs = eventos(ctx, a, addDays(today(), 30) > b ? addDays(today(), 30) : b).filter(e => !S.ocultas.has(e.fuente));
+  const hastaEv = addDays(today(), 30) > b ? addDays(today(), 30) : b;
+  const evs = [...eventos(ctx, a, hastaEv), ...eventosGcal(S.gcal.items, a, hastaEv)]
+    .filter(e => !S.ocultas.has(e.fuente))
+    .sort((x, y) => x.fecha.localeCompare(y.fecha) || (x.orden || '99').localeCompare(y.orden || '99'));
   const porDia = {};
   evs.forEach(e => (porDia[e.fecha] ||= []).push(e));
   const diario = new Map(ctx.diario.map(d => [d.fecha, d]));
@@ -61,6 +86,7 @@ function draw() {
         <button class="btn small ghost" id="c-hoy">Hoy</button>
       </div>
     </div>
+    ${S.gcal.error ? `<div class="banner warn-banner small">🗓️ No se pudieron leer tus eventos de Google Calendar (${esc(S.gcal.error)}). Revisa que el Apps Script tenga el permiso de Calendar y esté publicado en su versión más reciente.</div>` : ''}
     <div class="chips">${Object.entries(FUENTES).map(([k, f]) =>
       `<button class="chip ${S.ocultas.has(k) ? '' : 'active'}" data-src="${k}" style="--c:${f.color}"><i class="dot-c" style="background:${f.color}"></i>${f.label}</button>`).join('')}</div>
 
@@ -75,7 +101,7 @@ function draw() {
         <div class="card">
           <h3 class="card-title">Próximos 14 días</h3>
           ${proximos.length ? proximos.map(e => `
-            <a class="up-row" href="${e.link}">
+            <a class="up-row" href="${e.link}" ${e.externo ? 'target="_blank" rel="noopener"' : ''}>
               <span class="up-date">${e.fecha === hoy ? 'Hoy' : e.fecha === addDays(hoy, 1) ? 'Mañana' : esc(fechaLarga(e.fecha).split(' ').slice(0, 2).join(' '))}</span>
               <i class="dot-c" style="background:${e.color}"></i>
               <span class="up-title">${esc(e.titulo)}</span>
@@ -84,7 +110,12 @@ function draw() {
       </div>
     </div>`;
 
-  root.querySelectorAll('[data-m]').forEach(b => (b.onclick = () => { S.mes = addMonths(S.mes, Number(b.dataset.m)); draw(); }));
+  root.querySelectorAll('[data-m]').forEach(b => (b.onclick = async () => {
+    S.mes = addMonths(S.mes, Number(b.dataset.m));
+    draw();
+    const [x, y] = rangoVista();
+    if (await cargarGcal(x, y)) draw();
+  }));
   root.querySelector('#c-hoy').onclick = () => { S.mes = monthStart(hoy); S.sel = hoy; draw(); };
   root.querySelectorAll('[data-src]').forEach(b => (b.onclick = () => {
     const k = b.dataset.src;
@@ -117,7 +148,7 @@ function detalleDia(f, evs) {
       <span>${esc(d.texto || 'Entrada sin texto')}${String(d.texto || '').length >= 240 ? '…' : ''}</span></a>` : ''}
     ${resumen.length ? `<div class="day-stats">${resumen.join('')}</div>` : ''}
     ${evs.length ? evs.map(e => `
-      <a class="up-row" href="${e.link}">
+      <a class="up-row" href="${e.link}" ${e.externo ? 'target="_blank" rel="noopener"' : ''}>
         <i class="dot-c" style="background:${e.color}"></i>
         <span class="up-title">${esc(e.titulo)}<small class="muted">${e.detalle ? ' · ' + esc(e.detalle) : ''}</small></span>
         <span class="up-src">${FUENTES[e.fuente].icon}</span>
